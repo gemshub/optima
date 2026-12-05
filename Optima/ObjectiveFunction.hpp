@@ -154,6 +154,10 @@ public:
     /// Evaluate the objective function.
     auto operator()(ObjectiveResultRef res, VectorView x, VectorView p, VectorView c, ObjectiveOptions opts) const -> void;
 
+    /// Evaluate the objective function when the vectors and matrices of `res` are already zero.
+    /// Only the scalar members are reset. This saves the clearing of a large Hessian matrix.
+    auto evalOnZeroResult(ObjectiveResultRef res, VectorView x, VectorView p, VectorView c, ObjectiveOptions opts) const -> void;
+
     /// Assign another objective function to this.
     auto operator=(const Signature& fn) -> ObjectiveFunction&;
 
