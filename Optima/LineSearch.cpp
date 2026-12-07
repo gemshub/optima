@@ -75,7 +75,9 @@ struct LineSearch::Impl
         auto phi = [&](auto alpha)
         {
             utrial = uo*(1 - alpha) + alpha*u;
-            F.update(utrial);
+            // a trial needs the error only; the accepted point gets the full update below
+            if(options.skip_hessian_at_trials) F.updateSkipJacobian(utrial);
+            else F.update(utrial);
             E.update(utrial, F);
             // With use_unmasked_error, minimize the error before masking (see ResidualErrors::errorRaw()).
             return options.use_unmasked_error ? E.errorRaw() : E.error();
