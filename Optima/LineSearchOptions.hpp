@@ -64,8 +64,8 @@ struct LineSearchOptions
     /// In plain words: if the shorter step did not help, use the full step after all.
     bool reject_if_worse = false;
 
-    /// If true, a trial point of the line search evaluates the error only, without the Hessian (default false).
-    /// The accepted point is then evaluated in full.
+    /// If true, a trial point of the line search skips the Hessian of the objective (default false).
+    /// The Jacobians of the constraints are still evaluated. The accepted point is then evaluated in full.
     /// In plain words: do not compute the second derivatives at points that are only tried.
     bool skip_hessian_at_trials = false;
 };

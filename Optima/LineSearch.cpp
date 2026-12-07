@@ -76,7 +76,7 @@ struct LineSearch::Impl
         {
             utrial = uo*(1 - alpha) + alpha*u;
             // a trial needs the error only; the accepted point gets the full update below
-            if(options.skip_hessian_at_trials) F.updateSkipJacobian(utrial);
+            if(options.skip_hessian_at_trials) F.updateSkipObjectiveHessian(utrial);
             else F.update(utrial);
             E.update(utrial, F);
             // With use_unmasked_error, minimize the error before masking (see ResidualErrors::errorRaw()).
