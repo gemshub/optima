@@ -22,6 +22,7 @@
 /// Defined when LineSearchOptions has stall_escape_after and reject_if_worse, so client code can test for them.
 #define OPTIMA_LINESEARCH_STALL_ESCAPE 1
 #define OPTIMA_LINESEARCH_REJECT_WORSE 1
+#define OPTIMA_LINESEARCH_SKIP_HESSIAN 1
 
 namespace Optima {
 
@@ -62,6 +63,11 @@ struct LineSearchOptions
     /// the full step (default false = off).
     /// In plain words: if the shorter step did not help, use the full step after all.
     bool reject_if_worse = false;
+
+    /// If true, a trial point of the line search skips the Hessian of the objective (default false).
+    /// The Jacobians of the constraints are still evaluated. The accepted point is then evaluated in full.
+    /// In plain words: do not compute the second derivatives at points that are only tried.
+    bool skip_hessian_at_trials = false;
 };
 
 } // namespace Optima
