@@ -58,4 +58,8 @@ private:
     std::unique_ptr<Impl> pimpl;
 };
 
+/// Completes the Hss of a canonical form when it holds only its diagonal (a deferred copy of the low-rank solve).
+/// Does nothing when Hss is complete or does not come from a Canonicalizer.
+auto completeCanonicalHss(const CanonicalMatrix& Mc) -> void;
+
 } // namespace Optima

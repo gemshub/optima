@@ -76,8 +76,8 @@ struct LowRankHessian
     long nUsed = 0;                ///< The decompositions solved with the factors.
     long nStale = 0;               ///< The decompositions solved with the Nullspace method because the factors did not fit.
     long nNonFinite = 0;           ///< The decompositions solved with the Nullspace method because of non-finite numbers.
-    bool hssDiagOnly = false;      ///< True if the canonical Hss holds only its diagonal.
-    std::function<void()> fillHss; ///< Copies the whole canonical Hss when a dense method needs it.
+    bool hssDiagOnly = false;      ///< Not used. Kept so that the layout of this struct stays the same.
+    std::function<void()> fillHss; ///< Not used. Kept so that the layout of this struct stays the same.
     bool check = false;            ///< True to compare each step with the Nullspace method (for testing).
     double checkerr = 0;           ///< The largest relative difference found by the check.
     long ncheck = 0;               ///< The number of checked steps.

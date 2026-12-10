@@ -17,6 +17,8 @@
 
 #include "Canonicalizer.hpp"
 #include <cstdlib>
+#include <mutex>
+#include <unordered_map>
 #include <Optima/LinearSolverOptions.hpp>
 
 // Optima includes
@@ -27,8 +29,9 @@ namespace Optima {
 
 namespace {
 
-/// The canonicalizer whose deferred Hss copy is stored in lowRankHessian().fillHss.
-thread_local const void* fillHssOwner = nullptr;
+/// The canonical forms whose Hss holds only its diagonal, by the address of their Hss storage.
+std::mutex pendingMutex;
+std::unordered_map<const double*, std::function<void()>> pendingForms;
 
 } // namespace
 
@@ -63,7 +66,11 @@ struct Canonicalizer::Impl
 
     Indices jsu;        ///< The order of x variables as x = (xbs, xns, xnu) = (xbe, xbi, xne, xni, xnu).
 
-    Matrix Hprime;      ///< The matrix H' = [Hss Hsp].
+    mutable Matrix Hprime; ///< The matrix H' = [Hss Hsp]. Mutable: a deferred Hss copy can complete it later.
+
+    /// Copies the rest of Hss into H' when Hss holds only its diagonal; empty means Hss is complete.
+    /// It reads the Hessian given to update(). The form is listed in pendingForms while it is set.
+    mutable std::function<void(Matrix&)> pendingHss;
     Matrix Vprime;      ///< The matrix V' = [Vps Vpu Vpp].
     Matrix Wprime;      ///< The matrix W' = [Ws Wu Wp] = [As Au Ap; Js Ju Jp].
 
@@ -236,6 +243,7 @@ struct Canonicalizer::Impl
         //=========================================================================================
         using Eigen::all;
 
+        dropPending();   // before resize: the address of H' is the key of a pending form
         Hprime.resize(nx, nx + np);
         auto Hss = Hprime.topLeftCorner(ns, ns);
         auto Hsp = Hprime.topRightCorner(ns, np);
@@ -244,17 +252,16 @@ struct Canonicalizer::Impl
         // The rest is copied on demand when a dense method is needed. The step check needs the whole matrix.
         static const bool lowRankCheck = std::getenv("OPTIMA_LOWRANK_CHECK") != nullptr;
         auto& lr = lowRankHessian();
-        lr.hssDiagOnly = false;
         bool diagOnly = lr.enabled && lr.active && !lr.check && !lowRankCheck && lr.Hdiag.size() == nx && np == 0;
         for(Index i = 0; diagOnly && i < nx; ++i) diagOnly = lr.Hdiag[i] == H.Hxx(i, i);
         if(diagOnly)
         {
             for(Index i = 0; i < ns; ++i) Hss(i,i) = H.Hxx(js[i], js[i]);
-            lr.hssDiagOnly = true;
             const MatrixView Hxx = H.Hxx;
             const Indices jsc = js;
-            lr.fillHss = [this, Hxx, jsc, nsc = ns]() { Hprime.topLeftCorner(nsc, nsc) = Hxx(jsc, jsc); lowRankHessian().hssDiagOnly = false; };
-            fillHssOwner = this;
+            pendingHss = [Hxx, jsc, nsc = ns](Matrix& Hp) { Hp.topLeftCorner(nsc, nsc) = Hxx(jsc, jsc); };
+            std::lock_guard<std::mutex> lock(pendingMutex);
+            pendingForms[Hprime.data()] = [this]() { completeHss(); };
         }
         else
             Hss = H.Hxx(js, js);
@@ -306,16 +313,42 @@ struct Canonicalizer::Impl
         return {dims, Hss, Hsp, Vps, Vpp, Sbsns, Sbsp, Rbs, jb, jn, js, ju};
     }
 
-    /// A deferred Hss copy must not outlive this object: it reads this object and the Hessian it was given.
+    /// Completes Hss when it holds only its diagonal. The caller removes the form from pendingForms.
+    auto completeHss() const -> void
+    {
+        if(!pendingHss) return;
+        const auto fill = std::move(pendingHss);
+        pendingHss = nullptr;
+        fill(Hprime);
+    }
+
+    /// Removes this form from pendingForms; its Hss stays as it is.
+    auto dropPending() -> void
+    {
+        if(!pendingHss) return;
+        pendingHss = nullptr;
+        std::lock_guard<std::mutex> lock(pendingMutex);
+        pendingForms.erase(Hprime.data());
+    }
+
     ~Impl()
     {
-        if(fillHssOwner != this) return;
-        auto& lr = lowRankHessian();
-        lr.fillHss = nullptr;
-        lr.hssDiagOnly = false;
-        fillHssOwner = nullptr;
+        dropPending();
     }
 };
+
+auto completeCanonicalHss(const CanonicalMatrix& Mc) -> void
+{
+    std::function<void()> complete;
+    {
+        std::lock_guard<std::mutex> lock(pendingMutex);
+        const auto it = pendingForms.find(Mc.Hss.data());
+        if(it == pendingForms.end()) return;
+        complete = std::move(it->second);
+        pendingForms.erase(it);
+    }
+    complete();
+}
 
 Canonicalizer::Canonicalizer()
 : pimpl(new Impl())
@@ -326,7 +359,7 @@ Canonicalizer::Canonicalizer(const MasterMatrix& M)
 {}
 
 Canonicalizer::Canonicalizer(const Canonicalizer& other)
-: pimpl(new Impl(*other.pimpl))
+: pimpl((completeCanonicalHss(other.canonicalMatrix()), new Impl(*other.pimpl)))   // a copy gets a complete Hss
 {}
 
 Canonicalizer::~Canonicalizer()
