@@ -66,7 +66,7 @@ struct NewtonStep::Impl
         linearsolver.solve(Jc, Fc, du);
 
         // The Newton step: method and the largest change in x, p and w.
-        trace::writeNewton(method == LinearSolverMethod::Nullspace ? "nullspace" : method == LinearSolverMethod::Rangespace ? "rangespace" : "fullspace",
+        trace::writeNewton(method == LinearSolverMethod::Nullspace ? "nullspace" : method == LinearSolverMethod::Rangespace ? "rangespace" : method == LinearSolverMethod::RangespaceLowRank ? "rangespace-lowrank" : "fullspace",
             du.x.data(), (long)du.x.size(), du.p.data(), (long)du.p.size(), du.w.data(), (long)du.w.size());
         u.x.noalias() = uo.x + du.x;
         u.p.noalias() = uo.p + du.p;

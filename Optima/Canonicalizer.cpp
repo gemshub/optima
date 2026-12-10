@@ -16,6 +16,8 @@
 // along with this program. If not, see <http://www.gnu.org/licenses/>.
 
 #include "Canonicalizer.hpp"
+#include <cstdlib>
+#include <Optima/LinearSolverOptions.hpp>
 
 // Optima includes
 #include <Optima/Exception.hpp>
@@ -231,7 +233,23 @@ struct Canonicalizer::Impl
         auto Hss = Hprime.topLeftCorner(ns, ns);
         auto Hsp = Hprime.topRightCorner(ns, np);
 
-        Hss = H.Hxx(js, js);
+        // The low-rank solve needs only the diagonal of Hss when the factors belong to this Hessian (same diagonal).
+        // The rest is copied on demand when a dense method is needed. The step check needs the whole matrix.
+        static const bool lowRankCheck = std::getenv("OPTIMA_LOWRANK_CHECK") != nullptr;
+        auto& lr = lowRankHessian();
+        lr.hssDiagOnly = false;
+        bool diagOnly = lr.enabled && lr.active && !lr.check && !lowRankCheck && lr.Hdiag.size() == nx && np == 0;
+        for(Index i = 0; diagOnly && i < nx; ++i) diagOnly = lr.Hdiag[i] == H.Hxx(i, i);
+        if(diagOnly)
+        {
+            for(Index i = 0; i < ns; ++i) Hss(i,i) = H.Hxx(js[i], js[i]);
+            lr.hssDiagOnly = true;
+            const MatrixView Hxx = H.Hxx;
+            const Indices jsc = js;
+            lr.fillHss = [this, Hxx, jsc, nsc = ns]() { Hprime.topLeftCorner(nsc, nsc) = Hxx(jsc, jsc); lowRankHessian().hssDiagOnly = false; };
+        }
+        else
+            Hss = H.Hxx(js, js);
         Hsp = H.Hxp(js, all);
 
         diagHxx = H.isHxxDiag;
