@@ -339,14 +339,12 @@ struct Canonicalizer::Impl
 
 auto completeCanonicalHss(const CanonicalMatrix& Mc) -> void
 {
-    std::function<void()> complete;
-    {
-        std::lock_guard<std::mutex> lock(pendingMutex);
-        const auto it = pendingForms.find(Mc.Hss.data());
-        if(it == pendingForms.end()) return;
-        complete = std::move(it->second);
-        pendingForms.erase(it);
-    }
+    // The fill runs under the lock: a second caller with the same form returns only after the fill has finished.
+    std::lock_guard<std::mutex> lock(pendingMutex);
+    const auto it = pendingForms.find(Mc.Hss.data());
+    if(it == pendingForms.end()) return;
+    const auto complete = std::move(it->second);
+    pendingForms.erase(it);
     complete();
 }
 
