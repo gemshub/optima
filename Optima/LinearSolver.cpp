@@ -206,12 +206,16 @@ struct LinearSolver::Impl
         useDense = false;
         {
             // factors from the objective: they must belong to this Hessian (same diagonal), else the dense method
-            bool fits = lr.active && lr.U.rows() == dims.nx && lr.C.rows() == lr.U.cols() && lr.Hdiag.size() == dims.nx;
+            // V may be empty (then V = U); a nonempty V or a C of another shape is not accepted
+            const bool vEmpty = lr.V.size() == 0;
+            const bool vFits = vEmpty || (lr.V.rows() == lr.U.rows() && lr.V.cols() == lr.U.cols());
+            bool fits = lr.active && lr.U.rows() == dims.nx && lr.C.rows() == lr.U.cols() && lr.C.cols() == lr.U.cols()
+                && vFits && lr.Hdiag.size() == dims.nx;
             for(Index i = 0; fits && i < ns; ++i) fits = lr.Hdiag[Mc.js[i]] == Mc.Hss(i,i);
             if(!fits) { useDense = true; lrOn = false; lr.nStale++; { if(lr.hssDiagOnly) lr.fillHss(); nullspace.decompose(Mc); } return; }
             k = lr.U.cols();
             Us.resize(ns, k);
-            const bool hasV = lr.V.rows() == lr.U.rows() && lr.V.cols() == k;
+            const bool hasV = !vEmpty;
             Vs.resize(ns, k);
             for(Index i = 0; i < ns; ++i) { Us.row(i) = lr.U.row(Mc.js[i]); Vs.row(i) = hasV ? lr.V.row(Mc.js[i]) : lr.U.row(Mc.js[i]); }
             Cl = lr.C;
@@ -287,6 +291,7 @@ struct LinearSolver::Impl
         {
             // the same step from the nullspace method on the dense Hss
             const auto dims = Mc.dims;
+            if(lr.hssDiagOnly) lr.fillHss();   // the check can be switched on after the canonical form was made
             Hfull = Mc.Hss;   // the true Hessian
             CanonicalMatrix Md{Mc.dims, Hfull, Mc.Hsp, Mc.Vps, Mc.Vpp, Mc.Sbsns, Mc.Sbsp, Mc.Rbs, Mc.jb, Mc.jn, Mc.js, Mc.ju};
             nullspace.decompose(Md);
@@ -298,7 +303,7 @@ struct LinearSolver::Impl
             lr.checkerr = std::max(lr.checkerr, num / den);
             lr.ncheck++;
             static int nprint = 0;
-            if(nprint < 12 && num / den > 1e-8)
+            if(nprint < 12 && num / den > 1e-8 && !diagFallback)   // residual() is for np = 0 only
             {
                 nprint++;
                 Vector r1x, r1w, r2x, r2w;

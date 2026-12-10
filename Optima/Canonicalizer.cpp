@@ -25,6 +25,13 @@
 
 namespace Optima {
 
+namespace {
+
+/// The canonicalizer whose deferred Hss copy is stored in lowRankHessian().fillHss.
+thread_local const void* fillHssOwner = nullptr;
+
+} // namespace
+
 struct Canonicalizer::Impl
 {
     MasterDims dims;    ///< The dimensions of the variables x, p, y, z, w.
@@ -247,6 +254,7 @@ struct Canonicalizer::Impl
             const MatrixView Hxx = H.Hxx;
             const Indices jsc = js;
             lr.fillHss = [this, Hxx, jsc, nsc = ns]() { Hprime.topLeftCorner(nsc, nsc) = Hxx(jsc, jsc); lowRankHessian().hssDiagOnly = false; };
+            fillHssOwner = this;
         }
         else
             Hss = H.Hxx(js, js);
@@ -296,6 +304,16 @@ struct Canonicalizer::Impl
         const auto ju = jsu.tail(nu);
 
         return {dims, Hss, Hsp, Vps, Vpp, Sbsns, Sbsp, Rbs, jb, jn, js, ju};
+    }
+
+    /// A deferred Hss copy must not outlive this object: it reads this object and the Hessian it was given.
+    ~Impl()
+    {
+        if(fillHssOwner != this) return;
+        auto& lr = lowRankHessian();
+        lr.fillHss = nullptr;
+        lr.hssDiagOnly = false;
+        fillHssOwner = nullptr;
     }
 };
 
