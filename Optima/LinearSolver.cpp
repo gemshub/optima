@@ -95,8 +95,6 @@ struct LinearSolver::Impl
     auto decompose(CanonicalMatrix Mc) -> void
     {
         const auto method = options.method;
-        // a dense method needs the whole Hss: fill it if the Canonicalizer copied only its diagonal
-        if(method != LinearSolverMethod::RangespaceLowRank) completeCanonicalHss(Mc);
         switch(method)
         {
         case LinearSolverMethod::Nullspace: nullspace.decompose(Mc); break;
@@ -213,7 +211,7 @@ struct LinearSolver::Impl
             bool fits = lr.active && lr.U.rows() == dims.nx && lr.C.rows() == lr.U.cols() && lr.C.cols() == lr.U.cols()
                 && vFits && lr.Hdiag.size() == dims.nx;
             for(Index i = 0; fits && i < ns; ++i) fits = lr.Hdiag[Mc.js[i]] == Mc.Hss(i,i);
-            if(!fits) { useDense = true; lrOn = false; lr.nStale++; { completeCanonicalHss(Mc); nullspace.decompose(Mc); } return; }
+            if(!fits) { useDense = true; lrOn = false; lr.nStale++; nullspace.decompose(Mc); return; }
             k = lr.U.cols();
             Us.resize(ns, k);
             const bool hasV = !vEmpty;
@@ -226,12 +224,12 @@ struct LinearSolver::Impl
         if(k > 0) D -= (Us * Cl).cwiseProduct(Vs).rowwise().sum();
         // a Hessian with non-finite entries (extreme trial states) goes to the dense method
         if(!D.allFinite() || (k > 0 && (!Us.allFinite() || !Vs.allFinite() || !Cl.allFinite())))
-        { useDense = true; lrOn = false; lowRankHessian().nNonFinite++; { completeCanonicalHss(Mc); nullspace.decompose(Mc); } return; }
+        { useDense = true; lrOn = false; lowRankHessian().nNonFinite++; nullspace.decompose(Mc); return; }
         lrK = k;
         lrOn = k > 0;
         decomposeDiag(Mc, D);
         if(!diagFallback && !Mdk.allFinite())
-        { useDense = true; lrOn = false; lowRankHessian().nNonFinite++; { completeCanonicalHss(Mc); nullspace.decompose(Mc); } return; }
+        { useDense = true; lrOn = false; lowRankHessian().nNonFinite++; nullspace.decompose(Mc); return; }
         if(useDense) return;
         lr.nUsed++;
     }
@@ -262,7 +260,7 @@ struct LinearSolver::Impl
         if(!uc.xs.allFinite() || !uc.wbs.allFinite())
         {   // a non-finite step: this decomposition goes to the dense method
             useDense = true; lrOn = false; lowRankHessian().nNonFinite++;
-            { completeCanonicalHss(Mc); nullspace.decompose(Mc); } nullspace.solve(Mc, ac, uc); return;
+            nullspace.decompose(Mc); nullspace.solve(Mc, ac, uc); return;
         }
         auto& lr = lowRankHessian();
         if(!diagFallback && kLowRankRefine > 0)
