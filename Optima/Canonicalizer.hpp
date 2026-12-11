@@ -47,6 +47,9 @@ public:
     auto operator=(Canonicalizer other) -> Canonicalizer&;
 
     /// Assemble the canonical form of the master matrix.
+    /// With the low-rank solve, the form can copy only the diagonal of Hss and keep a view of M.H for the rest.
+    /// Then the storage that M.H refers to must stay valid and unchanged until the next update or until a dense
+    /// method decomposes the form. The MasterMatrix object itself can be a temporary.
     auto update(const MasterMatrix& M) -> void;
 
     /// Return an immutable view to the canonical form of a master matrix.
@@ -57,5 +60,9 @@ private:
 
     std::unique_ptr<Impl> pimpl;
 };
+
+/// Completes the Hss of a canonical form when it holds only its diagonal (a deferred copy of the low-rank solve).
+/// Does nothing when Hss is complete or does not come from a Canonicalizer.
+auto completeCanonicalHss(const CanonicalMatrix& Mc) -> void;
 
 } // namespace Optima
