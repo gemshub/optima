@@ -145,11 +145,8 @@ struct Solver::Impl
         // Create the objective function for the master optimization problem
         mproblem.f = [&](ObjectiveResultRef resbar, VectorView xbar, VectorView p, VectorView c, ObjectiveOptions opts)
         {
-            resbar.fx.fill(0.0);
-            resbar.fxx.fill(0.0);
-            resbar.fxp.fill(0.0);
-            resbar.fxc.fill(0.0);
-
+            // mproblem.f is called through ObjectiveFunction::operator(), which has already
+            // cleared resbar. So it is not cleared here, and problem.f is evaluated without a clear.
             auto x   = xbar.head(nx);
             auto fx  = resbar.fx.head(nx);
             auto fxx = resbar.fxx.topLeftCorner(nx, nx);
@@ -158,7 +155,7 @@ struct Solver::Impl
 
             ObjectiveResultRef fres(resbar.f, fx, fxx, fxp, fxc, resbar.diagfxx, resbar.fxx4basicvars, resbar.succeeded);
 
-            problem.f(fres, x, p, c, opts);
+            problem.f.evalOnZeroResult(fres, x, p, c, opts);
         };
 
         // Create the non-linear equality constraint for the master optimization problem

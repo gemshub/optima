@@ -98,6 +98,9 @@ public:
     /// Update the residual function with given *u = (x, p, y, z)* skipping Jacobian evaluations.
     auto updateSkipJacobian(MasterVectorView u) -> void;
 
+    /// Update the residual function without the Hessian of the objective; the constraint Jacobians are evaluated.
+    auto updateSkipObjectiveHessian(MasterVectorView u) -> void;
+
     /// Update only the Jacobian matrices with respect to variables *x*, *p*, and *c*.
     auto updateOnlyJacobian(MasterVectorView u) -> void;
 
