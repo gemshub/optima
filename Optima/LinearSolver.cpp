@@ -43,6 +43,10 @@ namespace {
 bool lowRankCheckEnv() { static const bool v = std::getenv("OPTIMA_LOWRANK_CHECK") != nullptr; return v; }
 // The number of refinement passes on the residual of the whole system.
 constexpr int kLowRankRefine = 2;
+// A low-rank step whose residual is more than this many times the right-hand side (a zero step leaves the right-hand
+// side itself) is not a usable step: it is solved again with the Nullspace method, and the step with the smaller residual
+// is kept. Large cancelling entries (a vanishing phase) cause it.
+constexpr double kLowRankDenseTol = 100.0;
 }
 
 struct LinearSolver::Impl
@@ -285,6 +289,28 @@ struct LinearSolver::Impl
                 xs = xs2; w = w2; rx = rx2; rw = rw2; rn = rn2;
             }
             uc.xs = xs; uc.wbs = w;
+            const double bn = std::max(ac.xs.template lpNorm<Eigen::Infinity>(), ac.wbs.template lpNorm<Eigen::Infinity>());
+            if(!(rn <= kLowRankDenseTol * bn))
+            {
+                // the same step from the Nullspace method on the dense Hss; keep the one with the smaller residual
+                completeCanonicalHss(Mc);
+                Hfull = Mc.Hss;
+                CanonicalMatrix Md{Mc.dims, Hfull, Mc.Hsp, Mc.Vps, Mc.Vpp, Mc.Sbsns, Mc.Sbsp, Mc.Rbs, Mc.jb, Mc.jn, Mc.js, Mc.ju};
+                nullspace.decompose(Md);
+                yv = zeros(dims.ns + dims.nu + dims.np + dims.nbs);
+                CanonicalVectorRef yr(yv, dims.ns, dims.nu, dims.np, dims.nbs);
+                nullspace.solve(Md, ac, yr);
+                Vector r3x, r3w;
+                residual(Mc, ac, Vector(yr.xs), Vector(yr.wbs), r3x, r3w);
+                const double rd = rnorm(r3x, r3w);
+                if(lowRankCheckEnv())
+                    std::fprintf(stderr, "LOWRANK-DENSEFIX rn=%.3e rd=%.3e bn=%.3e k=%ld ns=%ld\n", rn, rd, bn, (long)Us.cols(), (long)dims.ns);
+                if(yr.xs.allFinite() && yr.wbs.allFinite() && rd < rn)
+                {
+                    uc.xs = yr.xs; uc.wbs = yr.wbs;
+                    lr.nDenseFix++;
+                }
+            }
         }
         if(lr.check || lowRankCheckEnv())
         {
