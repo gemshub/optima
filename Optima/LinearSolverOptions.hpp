@@ -81,6 +81,7 @@ struct LowRankHessian
     bool check = false;            ///< True to compare each step with the Nullspace method (for testing).
     double checkerr = 0;           ///< The largest relative difference found by the check.
     long ncheck = 0;               ///< The number of checked steps.
+    long nDenseFix = 0;            ///< The steps taken from the Nullspace method because the low-rank step left a large residual.
 };
 
 /// The low-rank part of the Hessian of the current thread.
