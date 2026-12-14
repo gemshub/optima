@@ -23,6 +23,7 @@
 // Optima includes
 #include <Optima/CanonicalVector.hpp>
 #include <Optima/CanonicalMatrix.hpp>
+#include <Optima/Canonicalizer.hpp>
 #include <Optima/Exception.hpp>
 #include <Optima/LU.hpp>
 
@@ -332,6 +333,7 @@ auto LinearSolverRangespace::operator=(LinearSolverRangespace other) -> LinearSo
 
 auto LinearSolverRangespace::decompose(CanonicalMatrix M) -> void
 {
+    completeCanonicalHss(M); // Hss can hold only its diagonal after a low-rank canonical form
     pimpl->decompose(M);
 }
 

@@ -59,6 +59,15 @@ auto ObjectiveFunction::operator()(ObjectiveResultRef res, VectorView x, VectorV
     fn(res, x, p, c, opts);
 }
 
+auto ObjectiveFunction::evalOnZeroResult(ObjectiveResultRef res, VectorView x, VectorView p, VectorView c, ObjectiveOptions opts) const -> void
+{
+    res.f = 0.0;
+    res.diagfxx = false;
+    res.fxx4basicvars = false;
+    res.succeeded = true;
+    fn(res, x, p, c, opts);
+}
+
 auto ObjectiveFunction::operator=(const Signature& func) -> ObjectiveFunction&
 {
     error(func == nullptr, "ObjectiveFunction cannot be constructed with a non-initialized function.");
