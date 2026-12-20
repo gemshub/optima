@@ -18,7 +18,10 @@
 #include "EchelonizerExtended.hpp"
 
 // C++ includes
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 // Optima includes
 #include <Optima/Echelonizer.hpp>
@@ -26,8 +29,48 @@
 
 namespace Optima {
 
+namespace {
+
+/// The canonical form of the last matrix A and the swaps of its first update.
+/// The same A is used by many solves in a row, and its factorisation gives the same result each time.
+struct LastMatrixA
+{
+    Matrix A;
+    Echelonizer echelonizer;
+    EchelonizerSwaps swaps;
+    long id = 0;        ///< A new number for each matrix A that is stored.
+};
+
+thread_local LastMatrixA lastA;
+
+/// Return true if the entries of A and B are the same bit by bit.
+auto sameBits(MatrixView A, const Matrix& B) -> bool
+{
+    if(A.rows() != B.rows() || A.cols() != B.cols()) return false;
+    for(Index j = 0; j < A.cols(); ++j)
+        if(std::memcmp(A.col(j).data(), B.col(j).data(), sizeof(double) * A.rows()) != 0) return false;
+    return true;
+}
+
+/// OPTIMA_ECH_REUSE=0 turns the reuse of the last matrix A off for tests.
+const bool reuseLastA = !(std::getenv("OPTIMA_ECH_REUSE") && std::atoi(std::getenv("OPTIMA_ECH_REUSE")) == 0);
+
+} // namespace
+
 struct EchelonizerExtended::Impl
 {
+    /// The number of the stored matrix A this object was made from, until its first update; otherwise 0.
+    long idA = 0;
+
+    /// True if R, S and Q were taken from echelonizerA and cleaned of round-off errors.
+    bool cleanA = false;
+
+    /// True if the last update with priority weights left R, S and Q as they were.
+    bool unchanged = false;
+
+    /// True if the last update took R, S and Q from echelonizerA.
+    bool fromA = false;
+
     /// The echelonizer for matrix A
     Echelonizer echelonizerA;
 
@@ -64,7 +107,20 @@ struct EchelonizerExtended::Impl
     Impl(MatrixView A)
     {
         // Initialize the echelonizer for A (wait until J is provided to initialize echelonizerJ)
-        echelonizerA.compute(A);
+        if(reuseLastA && A.size())
+        {
+            if(!sameBits(A, lastA.A))
+            {
+                static std::atomic<long> count{0};
+                lastA.A = A;
+                lastA.echelonizer = Echelonizer(A);
+                lastA.swaps = {};
+                lastA.id = ++count;
+            }
+            echelonizerA = lastA.echelonizer;
+            idA = lastA.id;
+        }
+        else echelonizerA.compute(A);
         R = echelonizerA.R();
         S = echelonizerA.S();
         Q = echelonizerA.Q();
@@ -77,13 +133,21 @@ struct EchelonizerExtended::Impl
     /// Update the canonical form with given variable matrix J in W = [A; J] and priority weights for the variables.
     auto updateWithPriorityWeights(MatrixView J, VectorView weights) -> void
     {
-        echelonizerA.updateWithPriorityWeights(weights);
+        if(idA && idA == lastA.id) echelonizerA.updateWithPriorityWeights(weights, lastA.swaps);
+        else echelonizerA.updateWithPriorityWeights(weights);
+        idA = 0;
+
+        // R, S and Q are already those of echelonizerA
+        unchanged = J.size() == 0 && cleanA && echelonizerA.unchanged();
+        if(unchanged) return;
+        cleanA = fromA = false;
 
         if(J.size() == 0)
         {
             R = echelonizerA.R();
             S = echelonizerA.S();
             Q = echelonizerA.Q();
+            fromA = true;
             return;
         }
 
@@ -202,6 +266,7 @@ struct EchelonizerExtended::Impl
     /// Update the ordering of the basic and non-basic variables,
     auto updateOrdering(IndicesView Kb, IndicesView Kn) -> void
     {
+        cleanA = fromA = false;
         const auto n  = Q.rows();
         const auto nb = S.rows();
         const auto nn = n - nb;
@@ -235,6 +300,9 @@ struct EchelonizerExtended::Impl
     /// Perform a cleanup procedure to remove residual round-off errors from the canonical form.
     auto cleanResidualRoundoffErrors() -> void
     {
+        if(cleanA) return;
+        cleanA = fromA;
+
         S.array() += sigma;
         S.array() -= sigma;
 
@@ -328,6 +396,16 @@ auto EchelonizerExtended::indicesNonBasicVariables() const -> IndicesView
 auto EchelonizerExtended::updateWithPriorityWeights(MatrixView J, VectorView weights) -> void
 {
     pimpl->updateWithPriorityWeights(J, weights);
+}
+
+auto EchelonizerExtended::setKeepOrder(bool value) -> void
+{
+    pimpl->echelonizerA.setKeepOrder(value);
+}
+
+auto EchelonizerExtended::unchanged() const -> bool
+{
+    return pimpl->unchanged;
 }
 
 auto EchelonizerExtended::updateOrdering(IndicesView Kb, IndicesView Kn) -> void

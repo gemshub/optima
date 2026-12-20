@@ -19,6 +19,7 @@
 
 // C++ includes
 #include <memory>
+#include <vector>
 
 // Optima includes
 #include <Optima/Index.hpp>
@@ -33,6 +34,13 @@ struct EchelonMatrix
     MatrixView S;   ///< The matrix *S* in the echelon form of *A*.
     IndicesView jb; ///< The indices of the basic variables in the echelon form of *A*.
     IndicesView jn; ///< The indices of the non-basic variables in the echelon form of *A*.
+};
+
+/// The basis swaps of the first update after Echelonizer::compute, kept to repeat them without the rank checks.
+struct EchelonizerSwaps
+{
+    bool valid = false;         ///< True if the swaps were recorded in full.
+    std::vector<Index> entered; ///< The variable that entered the basis in each row, or -1 if there was no swap.
 };
 
 /// Used to describe a matrix \eq{A} in canonical form.
@@ -112,6 +120,17 @@ public:
     /// a row of matrix \eq{A} have non-positive weights.
     /// @param weights The priority weights of the variables.
     auto updateWithPriorityWeights(VectorView weights) -> void;
+
+    /// Update the existing canonical form with given priority weights for the columns.
+    /// A swap that is also in `swaps` is made without its rank check. The swaps of this update are then stored in `swaps`.
+    /// @warning Use this only for the first update after Echelonizer::compute, with the swaps of the same matrix.
+    auto updateWithPriorityWeights(VectorView weights, EchelonizerSwaps& swaps) -> void;
+
+    /// Set whether variables with equal weights keep their order in an update with priority weights.
+    auto setKeepOrder(bool value) -> void;
+
+    /// Return true if the last update with priority weights left the canonical form as it was.
+    auto unchanged() const -> bool;
 
     /// Update the ordering of the basic and non-basic variables.
     auto updateOrdering(IndicesView Kb, IndicesView Kn) -> void;

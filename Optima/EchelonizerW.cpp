@@ -36,6 +36,12 @@ struct EchelonizerW::Impl
     /// The echelonizer of matrix Wx = [Ax; Jx]
     EchelonizerExtended echelonizer;
 
+    /// True if the last update left the echelon form as it was.
+    bool unchanged = false;
+
+    /// True if variables with equal weights keep their order in an update.
+    bool keepOrder = false;
+
     Impl()
     {}
 
@@ -55,6 +61,7 @@ struct EchelonizerW::Impl
         // where EchelonizerExtended::initialize should figure out if same. Careful with echelon form that has
         // been contaminated with round off errors (because there has been many basic swaps already).
         echelonizer = EchelonizerExtended(Ax);
+        echelonizer.setKeepOrder(keepOrder);
 
         W.resize(nw, nx + np);
         S.resize(nw, nx + np);
@@ -87,6 +94,9 @@ struct EchelonizerW::Impl
 
         echelonizer.updateWithPriorityWeights(Jx, weights);
         echelonizer.cleanResidualRoundoffErrors();
+
+        unchanged = echelonizer.unchanged() && Jx.size() == 0 && Jp.size() == 0;
+        if(unchanged) return;
 
         const auto nb = echelonizer.numBasicVariables();
         const auto nn = echelonizer.numNonBasicVariables();
@@ -175,6 +185,17 @@ auto EchelonizerW::initialize(const MasterDims& dims, MatrixView Ax, MatrixView 
 auto EchelonizerW::update(MatrixView Jx, MatrixView Jp, VectorView weights) -> void
 {
     pimpl->update(Jx, Jp, weights);
+}
+
+auto EchelonizerW::setKeepOrder(bool value) -> void
+{
+    pimpl->keepOrder = value;
+    pimpl->echelonizer.setKeepOrder(value);
+}
+
+auto EchelonizerW::unchanged() const -> bool
+{
+    return pimpl->unchanged;
 }
 
 auto EchelonizerW::W() const -> MatrixViewW

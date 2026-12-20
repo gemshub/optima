@@ -92,6 +92,13 @@ public:
     /// Initialize the residual function once before update computations.
     auto initialize(const MasterProblem& problem) -> void;
 
+    /// Set whether an update at the same *u* as the last update keeps the results that cannot change.
+    /// Use this only if the objective and constraint functions give the same result for the same input.
+    auto setReuseSamePoint(bool value) -> void;
+
+    /// Set whether variables with equal weights keep their order when the basic variables are updated.
+    auto setKeepOrder(bool value) -> void;
+
     /// Update the residual function with given *u = (x, p, y, z)*.
     auto update(MasterVectorView u) -> void;
 

@@ -31,6 +31,9 @@
 #include <Optima/OutputterOptions.hpp>
 #include <Optima/TransformFunction.hpp>
 
+/// Set when Options::reuse_same_point and Options::keep_variable_order exist.
+#define OPTIMA_REUSE_SAME_POINT 1
+
 namespace Optima {
 
 /// A type that describes the options for the output of a optimization calculation
@@ -102,6 +105,14 @@ public:
     /// Jump ahead when two steps point the same way and get shorter at a steady ratio.
     /// The jump is kept only if the error falls, and it is not tried if it would cross a bound.
     bool jumpahead = false;
+
+    /// Keep the function values and the Jacobian when the residual is updated twice at the same point.
+    /// Use this only if the functions of the problem give the same result for the same input.
+    bool reuse_same_point = false;
+
+    /// Keep the order of variables with equal amounts (those on their bounds) when the basic variables are updated.
+    /// Then the canonical form does not change between two steps that keep the basic variables and their order.
+    bool keep_variable_order = false;
 };
 
 } // namespace Optima
