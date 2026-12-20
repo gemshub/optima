@@ -68,6 +68,9 @@ struct EchelonizerExtended::Impl
     /// True if the last update with priority weights left R, S and Q as they were.
     bool unchanged = false;
 
+    /// True if variables with equal weights keep their order in an update with priority weights.
+    bool keepOrder = false;
+
     /// True if the last update took R, S and Q from echelonizerA.
     bool fromA = false;
 
@@ -112,8 +115,10 @@ struct EchelonizerExtended::Impl
             if(!sameBits(A, lastA.A))
             {
                 static std::atomic<long> count{0};
+                Echelonizer fresh(A);   // if this throws, the stored matrix stays as it was
+                lastA.id = 0;
+                lastA.echelonizer = std::move(fresh);
                 lastA.A = A;
-                lastA.echelonizer = Echelonizer(A);
                 lastA.swaps = {};
                 lastA.id = ++count;
             }
@@ -239,13 +244,14 @@ struct EchelonizerExtended::Impl
         auto ibasic = Q.head(nb);
         auto inonbasic = Q.tail(nn);
 
-        // Sort the basic variables in descend order of weights
-        std::sort(Kb.indices().data(), Kb.indices().data() + nb,
-            [&](Index l, Index r) { return weights[ibasic[l]] > weights[ibasic[r]]; });
-
-        // Sort the non-basic variables in descend order of weights
-        std::sort(Kn.indices().data(), Kn.indices().data() + nn,
-            [&](Index l, Index r) { return weights[inonbasic[l]] > weights[inonbasic[r]]; });
+        // Sort the basic and the non-basic variables in descend order of weights (with keepOrder, equal weights keep their order)
+        auto byWeight = [&](auto& K, auto const& j, Index len) {
+            auto cmp = [&](Index l, Index r) { return weights[j[l]] > weights[j[r]]; };
+            if(keepOrder) std::stable_sort(K.indices().data(), K.indices().data() + len, cmp);
+            else std::sort(K.indices().data(), K.indices().data() + len, cmp);
+        };
+        byWeight(Kb, ibasic, nb);
+        byWeight(Kn, inonbasic, nn);
 
         // Rearrange the rows of S based on the new order of basic variables
         Kb.transpose().applyThisOnTheLeft(S);
@@ -400,7 +406,9 @@ auto EchelonizerExtended::updateWithPriorityWeights(MatrixView J, VectorView wei
 
 auto EchelonizerExtended::setKeepOrder(bool value) -> void
 {
+    pimpl->keepOrder = value;
     pimpl->echelonizerA.setKeepOrder(value);
+    pimpl->echelonizerJ.setKeepOrder(value);
 }
 
 auto EchelonizerExtended::unchanged() const -> bool

@@ -106,8 +106,8 @@ public:
     /// The jump is kept only if the error falls, and it is not tried if it would cross a bound.
     bool jumpahead = false;
 
-    /// Keep the function values and the Jacobian when the residual is updated twice at the same point.
-    /// Use this only if the functions of the problem give the same result for the same input.
+    /// Keep the function values and the Jacobian when the residual is updated twice with the same input: the same point and
+    /// the same basic variables. Use this only if the functions of the problem give the same result for the same input.
     bool reuse_same_point = false;
 
     /// Keep the order of variables with equal amounts (those on their bounds) when the basic variables are updated.

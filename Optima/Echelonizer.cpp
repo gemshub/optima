@@ -370,12 +370,15 @@ struct Echelonizer::Impl
         }
 
         // Sort the basic variables in descend order of weights
-        std::sort(Kb.indices().data(), Kb.indices().data() + nb,
-            [&](Index l, Index r) { return w[ibasic[l]] > w[ibasic[r]]; });
+        // With keepOrder, equal weights keep their present order.
+        if(keepOrder) { Kb.setIdentity(nb); Kn.setIdentity(nn); }
+        auto sortBy = [&](auto* first, Index len, auto const& j) {
+            auto cmp = [&](Index l, Index r) { return w[j[l]] > w[j[r]]; };
+            if(keepOrder) std::stable_sort(first, first + len, cmp); else std::sort(first, first + len, cmp); };
+        sortBy(Kb.indices().data(), nb, ibasic);
 
         // Sort the non-basic variables in descend order of weights
-        std::sort(Kn.indices().data(), Kn.indices().data() + nn,
-            [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; });
+        sortBy(Kn.indices().data(), nn, inonbasic);
 
         // Nothing to rearrange when the order is the same.
         bool sameOrder = true;
