@@ -349,7 +349,8 @@ struct Echelonizer::Impl
             for(Index k = 0; k < nn; ++k)
                 if(std::abs(S(i, k)) > threshold && !(relTol > 0.0 && std::abs(S(i, k)) <= relTol * rowmax) && w[inonbasic[k]] > wi)
                     cand.push_back(k);
-            std::sort(cand.begin(), cand.end(), [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; });
+            auto byWeight = [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; };
+            if(keepOrder) std::stable_sort(cand.begin(), cand.end(), byWeight); else std::sort(cand.begin(), cand.end(), byWeight);
             for(Index k : cand)
                 if(keeps_rank(i, k))
                 {
