@@ -115,15 +115,15 @@ struct EchelonizerExtended::Impl
         // Initialize the echelonizer for A (wait until J is provided to initialize echelonizerJ)
         if(reuseLastA && A.size())
         {
-            if(!sameBits(A, lastA.A))
+            // An entry with id 0 is being replaced, or a replacement stopped with an exception: it is not used.
+            if(lastA.id == 0 || !sameBits(A, lastA.A))
             {
                 static std::atomic<long> count{0};
-                // Everything that can fail is done first; the stored entry then changes only by swaps that cannot fail.
                 Matrix key = A;
                 Echelonizer fresh(A);
                 lastA.id = 0;
                 lastA.A.swap(key);
-                lastA.echelonizer = std::move(fresh);
+                lastA.echelonizer = fresh;
                 lastA.swaps = {};
                 lastA.id = ++count;
             }
