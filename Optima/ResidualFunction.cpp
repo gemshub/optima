@@ -17,6 +17,9 @@
 
 #include "ResidualFunction.hpp"
 
+// C++ includes
+#include <cstring>
+
 // Optima includes
 #include <Optima/Canonicalizer.hpp>
 #include <Optima/EchelonizerW.hpp>
@@ -85,6 +88,25 @@ struct ResidualFunction::Impl
     /// True if the last update call succeeded.
     bool succeeded = false;
 
+    /// True if an update at the same point as the last update keeps the results that cannot change.
+    bool reuseSamePoint = false;
+
+    /// The input of the function evaluation in the last complete call of `update`: the point and the basic variables.
+    /// Not valid after the other update methods or after an update that did not complete.
+    Vector xlast, plast, wlast;
+    Indices jblast;
+    bool haslast = false;
+
+    /// Return true if the functions get the same input as in the last complete call of `update`, bit by bit.
+    auto isLastInput(MasterVectorView u) const -> bool
+    {
+        auto same = [](VectorView a, const Vector& b) {
+            return a.size() == b.size() && (a.size() == 0 || std::memcmp(a.data(), b.data(), sizeof(double) * a.size()) == 0); };
+        const auto jb = echelonizerW.RWQ().jb;
+        return haslast && same(u.x, xlast) && same(u.p, plast) && same(u.w, wlast)
+            && jb.size() == jblast.size() && (jb.size() == 0 || std::memcmp(jb.data(), jblast.data(), sizeof(Index) * jb.size()) == 0);
+    }
+
     Impl()
     {}
 
@@ -96,6 +118,7 @@ struct ResidualFunction::Impl
         const auto nz = problem.dims.nz;
         const auto nc = problem.c.size();
         dims = problem.dims;
+        haslast = false;
         fres.resize(nx, np, nc);
         hres.resize(nz, nx, np, nc);
         vres.resize(np, nx, np, nc);
@@ -115,15 +138,31 @@ struct ResidualFunction::Impl
     {
         if(trace::file()) trace::state().fupdates += 1;
         sanitycheck(u);
+        if(reuseSamePoint && isLastInput(u))
+        {
+            // The functions would give the same values. The other results change only if the basic variables change.
+            updateEchelonFormMatrixW(u);
+            if(echelonizerW.unchanged()) return;
+            haslast = false;
+            updateIndicesStableVariables(u);
+            updateCanonicalFormJacobianMatrix(u);
+            updateResidualVector(u);
+            haslast = true;
+            return;
+        }
+        haslast = false;
+        if(reuseSamePoint) { xlast = u.x; plast = u.p; wlast = u.w; jblast = echelonizerW.RWQ().jb; }
         succeeded = updateFunctionEvals(u); // currently, even if succeeded==false, let the remaining lines be executed, otherwise result() fails (at least in Windows).
         updateEchelonFormMatrixW(u);
         updateIndicesStableVariables(u);
         updateCanonicalFormJacobianMatrix(u);
         updateResidualVector(u);
+        haslast = reuseSamePoint;
     }
 
     auto updateSkipJacobian(MasterVectorView u) -> void
     {
+        haslast = false;
         sanitycheck(u);
         succeeded = updateFunctionEvalsSkippingJacobianEvals(u);
         updateEchelonFormMatrixW(u);
@@ -134,6 +173,7 @@ struct ResidualFunction::Impl
 
     auto updateSkipObjectiveHessian(MasterVectorView u) -> void
     {
+        haslast = false;
         sanitycheck(u);
         succeeded = updateFunctionEvalsSkippingObjectiveHessian(u);
         updateEchelonFormMatrixW(u);
@@ -144,6 +184,7 @@ struct ResidualFunction::Impl
 
     auto updateOnlyJacobian(MasterVectorView u) -> void
     {
+        haslast = false;
         sanitycheck(u);
         succeeded = updateFunctionEvalsWithAllJacobianEvals(u);
         updateEchelonFormMatrixW(u);
@@ -315,6 +356,17 @@ auto ResidualFunction::operator=(ResidualFunction other) -> ResidualFunction&
 auto ResidualFunction::initialize(const MasterProblem& problem) -> void
 {
     return pimpl->initialize(problem);
+}
+
+auto ResidualFunction::setReuseSamePoint(bool value) -> void
+{
+    pimpl->reuseSamePoint = value;
+    pimpl->haslast = false;
+}
+
+auto ResidualFunction::setKeepOrder(bool value) -> void
+{
+    pimpl->echelonizerW.setKeepOrder(value);
 }
 
 auto ResidualFunction::update(MasterVectorView u) -> void

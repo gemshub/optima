@@ -54,6 +54,12 @@ public:
     /// Update the echelon form of matrix *W* where only *Jx* and *Jp* have changed.
     auto update(MatrixView Jx, MatrixView Jp, VectorView weights) -> void;
 
+    /// Set whether variables with equal weights keep their order in an update with priority weights.
+    auto setKeepOrder(bool value) -> void;
+
+    /// Return true if the last update left the echelon form as it was.
+    auto unchanged() const -> bool;
+
     /// Return an immutable view to the assembled matrix *W*.
     auto W() const -> MatrixViewW;
 

@@ -160,6 +160,8 @@ struct MasterSolver::Impl
     auto setOptions(const Options& opts) -> void
     {
         options = opts;
+        F.setReuseSamePoint(opts.reuse_same_point);
+        F.setKeepOrder(opts.keep_variable_order);
         newtonstep.setOptions(opts.newtonstep);
         convergence.setOptions(opts.convergence);
         errorcontrol.setOptions({opts.errorstatus, opts.backtracksearch, opts.linesearch});

@@ -71,6 +71,9 @@ struct Echelonizer::Impl
     /// The matrix M used in the swap operation.
     Vector M;
 
+    /// The weights of the non-basic variables, used in the weighted update method.
+    Vector wn;
+
     /// The permutation matrix Kb used in the weighted update method.
     PermutationMatrix Kb;
 
@@ -94,6 +97,12 @@ struct Echelonizer::Impl
     /// inf norm of matrix A. For each entry in R and S, we add sigma and
     /// subtract sigma, so that residual round-off errors are eliminated.
     double sigma;
+
+    /// True if the last update with priority weights left R, S and Q as they were.
+    bool unchanged = false;
+
+    /// True if variables with equal weights keep their order in an update with priority weights.
+    bool keepOrder = false;
 
     /// Return the number of basic variables, which is also the the rank of matrix A.
     auto numBasicVariables() -> Index
@@ -205,14 +214,21 @@ struct Echelonizer::Impl
         const auto aux = 1.0/S(ib, in);
 
         // Update the echelonizer matrix R (only its `r` upper rows, where `r = rank(A)`)
-        R.row(ib) *= aux;
-        for(auto i = 0; i < m; ++i)
-            if(i != ib) R.row(i) -= S(i, in) * R.row(ib);
+        // The loops go column by column because the matrices are stored by columns.
+        auto eliminate = [&](Matrix& X)
+        {
+            for(Index k = 0; k < X.cols(); ++k)
+            {
+                double* x = X.col(k).data();
+                const double xb = x[ib] * aux;
+                for(Index i = 0; i < m; ++i) x[i] -= M[i] * xb;
+                x[ib] = xb;
+            }
+        };
+        eliminate(R);
 
         // Update matrix S
-        S.row(ib) *= aux;
-        for(auto i = 0; i < m; ++i)
-            if(i != ib) S.row(i) -= S(i, in) * S.row(ib);
+        eliminate(S);
         S.col(in) = -M*aux;
         S(ib, in) = aux;
 
@@ -221,7 +237,7 @@ struct Echelonizer::Impl
     }
 
     /// Update the existing canonical form with given priority weights for the columns.
-    auto updateWithPriorityWeights(VectorView w) -> void
+    auto updateWithPriorityWeights(VectorView w, EchelonizerSwaps* swaps = nullptr) -> void
     {
         // Assert there are as many weights as there are variables
         assert(w.rows() == lu.cols() &&
@@ -276,32 +292,101 @@ struct Echelonizer::Impl
             return blu.rank() == nb;
         };
 
+        // The rank check of a swap depends only on the matrix and on the swaps before it. While this update makes the
+        // same swaps as the recorded one, the checks were already passed and are not repeated.
+        const std::vector<Index> recorded = swaps && swaps->valid ? std::move(swaps->entered) : std::vector<Index>();
+        bool follows = Index(recorded.size()) == nb;
+        if(swaps) { swaps->valid = rankCheck; swaps->entered.assign(nb, -1); }
+
+        unchanged = true;
+
+        // The weights of the non-basic variables in their current order
+        wn.resize(nn);
+        for(Index k = 0; k < nn; ++k) wn[k] = w[inonbasic[k]];
+
+        // Return true if a non-basic variable that can replace the basic variable i has a weight above wi.
+        auto has_candidate = [&](Index i, double wi) -> bool
+        {
+            for(Index k = 0; k < nn; ++k)
+                if(wn[k] > wi && std::abs(S(i, k)) > threshold) return true;
+            return false;
+        };
+
         // Check if there are basic variables to be swapped with non-basic variables with higher priority
         if(nn > 0) for(Index i = 0; i < nb; ++i)
         {
             Index j;
             const double wi = w[ibasic[i]];
+            if(!has_candidate(i, wi))
+            {
+                follows = follows && recorded[i] < 0;
+                continue;
+            }
             const double wj = find_nonbasic_candidate(i, j);
-            if(!(wi < wj)) continue;
-            if(!rankCheck) { updateWithSwapBasicVariable(i, j); continue; }
+            if(!(wi < wj))
+            {
+                follows = follows && recorded[i] < 0;
+                continue;
+            }
+            unchanged = false;
+            if(follows && recorded[i] == inonbasic[j])
+            {
+                // Another candidate with the same weight could come first in the sort below: then make the full check.
+                Index same = 0;
+                for(Index k = 0; k < nn; ++k) same += w[inonbasic[k]] == wj;
+                if(same == 1)
+                {
+                    swaps->entered[i] = inonbasic[j];
+                    updateWithSwapBasicVariable(i, j);
+                    wn[j] = wi;
+                    continue;
+                }
+            }
+            if(!rankCheck) { updateWithSwapBasicVariable(i, j); wn[j] = wi; continue; }
             double rowmax = 0.0;
             for(Index k = 0; k < nn; ++k) rowmax = std::max(rowmax, std::abs(S(i, k)));
             std::vector<Index> cand;
             for(Index k = 0; k < nn; ++k)
                 if(std::abs(S(i, k)) > threshold && !(relTol > 0.0 && std::abs(S(i, k)) <= relTol * rowmax) && w[inonbasic[k]] > wi)
                     cand.push_back(k);
-            std::sort(cand.begin(), cand.end(), [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; });
+            auto byWeight = [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; };
+            if(keepOrder) std::stable_sort(cand.begin(), cand.end(), byWeight); else std::sort(cand.begin(), cand.end(), byWeight);
             for(Index k : cand)
-                if(keeps_rank(i, k)) { updateWithSwapBasicVariable(i, k); break; }
+                if(keeps_rank(i, k))
+                {
+                    if(swaps) swaps->entered[i] = inonbasic[k];
+                    follows = follows && recorded[i] == inonbasic[k];
+                    updateWithSwapBasicVariable(i, k);
+                    wn[k] = wi;
+                    break;
+                }
+            if(swaps && swaps->entered[i] < 0) follows = follows && recorded[i] < 0;
+        }
+
+        // Variables on their bounds all have the same weight, and the sorts below would mix them again in each update.
+        if(keepOrder)
+        {
+            auto sorted = [&](auto const& j) { for(Index k = 1; k < j.size(); ++k) if(w[j[k]] > w[j[k-1]]) return false; return true; };
+            if(sorted(ibasic) && sorted(inonbasic)) return;
         }
 
         // Sort the basic variables in descend order of weights
-        std::sort(Kb.indices().data(), Kb.indices().data() + nb,
-            [&](Index l, Index r) { return w[ibasic[l]] > w[ibasic[r]]; });
+        // With keepOrder, equal weights keep their present order.
+        if(keepOrder) { Kb.setIdentity(nb); Kn.setIdentity(nn); }
+        auto sortBy = [&](auto* first, Index len, auto const& j) {
+            auto cmp = [&](Index l, Index r) { return w[j[l]] > w[j[r]]; };
+            if(keepOrder) std::stable_sort(first, first + len, cmp); else std::sort(first, first + len, cmp); };
+        sortBy(Kb.indices().data(), nb, ibasic);
 
         // Sort the non-basic variables in descend order of weights
-        std::sort(Kn.indices().data(), Kn.indices().data() + nn,
-            [&](Index l, Index r) { return w[inonbasic[l]] > w[inonbasic[r]]; });
+        sortBy(Kn.indices().data(), nn, inonbasic);
+
+        // Nothing to rearrange when the order is the same.
+        bool sameOrder = true;
+        for(Index i = 0; sameOrder && i < nb; ++i) sameOrder = Kb.indices()[i] == i;
+        for(Index i = 0; sameOrder && i < nn; ++i) sameOrder = Kn.indices()[i] == i;
+        if(sameOrder) return;
+        unchanged = false;
 
         // Rearrange the rows of S based on the new order of basic variables
         Kb.transpose().applyThisOnTheLeft(S);
@@ -467,6 +552,21 @@ auto Echelonizer::updateWithSwapBasicVariable(Index ibasic, Index inonbasic) -> 
 auto Echelonizer::updateWithPriorityWeights(VectorView weights) -> void
 {
     pimpl->updateWithPriorityWeights(weights);
+}
+
+auto Echelonizer::updateWithPriorityWeights(VectorView weights, EchelonizerSwaps& swaps) -> void
+{
+    pimpl->updateWithPriorityWeights(weights, &swaps);
+}
+
+auto Echelonizer::setKeepOrder(bool value) -> void
+{
+    pimpl->keepOrder = value;
+}
+
+auto Echelonizer::unchanged() const -> bool
+{
+    return pimpl->unchanged;
 }
 
 auto Echelonizer::updateOrdering(IndicesView Kb, IndicesView Kn) -> void

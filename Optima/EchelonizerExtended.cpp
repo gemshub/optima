@@ -18,7 +18,10 @@
 #include "EchelonizerExtended.hpp"
 
 // C++ includes
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 // Optima includes
 #include <Optima/Echelonizer.hpp>
@@ -26,8 +29,54 @@
 
 namespace Optima {
 
+namespace {
+
+/// The canonical form of the last matrix A and the swaps of its first update.
+/// The same A is used by many solves in a row, and its factorisation gives the same result each time.
+struct LastMatrixA
+{
+    Matrix A;
+    Echelonizer echelonizer;
+    EchelonizerSwaps swaps;
+    long id = 0;        ///< A new number for each matrix A that is stored.
+};
+
+thread_local LastMatrixA lastA;
+
+/// Return true if the entries of A and B are the same bit by bit.
+auto sameBits(MatrixView A, const Matrix& B) -> bool
+{
+    if(A.rows() != B.rows() || A.cols() != B.cols()) return false;
+    for(Index j = 0; j < A.cols(); ++j)
+        if(std::memcmp(A.col(j).data(), B.col(j).data(), sizeof(double) * A.rows()) != 0) return false;
+    return true;
+}
+
+/// OPTIMA_ECH_REUSE=0 turns the reuse of the last matrix A off for tests.
+const bool reuseLastA = !(std::getenv("OPTIMA_ECH_REUSE") && std::atoi(std::getenv("OPTIMA_ECH_REUSE")) == 0);
+
+} // namespace
+
 struct EchelonizerExtended::Impl
 {
+    /// The number of the stored matrix A this object was made from, until its first update; otherwise 0.
+    long idA = 0;
+
+    /// True if R, S and Q were taken from echelonizerA and cleaned of round-off errors.
+    bool cleanA = false;
+
+    /// True if the last update with priority weights left R, S and Q as they were.
+    bool unchanged = false;
+
+    /// True if variables with equal weights keep their order in an update with priority weights.
+    bool keepOrder = false;
+
+    /// With keepOrder: the position of each variable in Q after the last update with a nonempty J.
+    Indices prevPos;
+
+    /// True if the last update took R, S and Q from echelonizerA.
+    bool fromA = false;
+
     /// The echelonizer for matrix A
     Echelonizer echelonizerA;
 
@@ -64,7 +113,24 @@ struct EchelonizerExtended::Impl
     Impl(MatrixView A)
     {
         // Initialize the echelonizer for A (wait until J is provided to initialize echelonizerJ)
-        echelonizerA.compute(A);
+        if(reuseLastA && A.size())
+        {
+            // An entry with id 0 is being replaced, or a replacement stopped with an exception: it is not used.
+            if(lastA.id == 0 || !sameBits(A, lastA.A))
+            {
+                static std::atomic<long> count{0};
+                Matrix key = A;
+                Echelonizer fresh(A);
+                lastA.id = 0;
+                lastA.A.swap(key);
+                lastA.echelonizer = fresh;
+                lastA.swaps = {};
+                lastA.id = ++count;
+            }
+            echelonizerA = lastA.echelonizer;
+            idA = lastA.id;
+        }
+        else echelonizerA.compute(A);
         R = echelonizerA.R();
         S = echelonizerA.S();
         Q = echelonizerA.Q();
@@ -77,13 +143,29 @@ struct EchelonizerExtended::Impl
     /// Update the canonical form with given variable matrix J in W = [A; J] and priority weights for the variables.
     auto updateWithPriorityWeights(MatrixView J, VectorView weights) -> void
     {
-        echelonizerA.updateWithPriorityWeights(weights);
+        // The first update of a copied canonical form repeats the recorded swaps. Its own record is published only after
+        // it completes, so an update that stops with an exception gives no record.
+        const long id = idA;
+        idA = 0;
+        if(id && id == lastA.id)
+        {
+            EchelonizerSwaps record = lastA.swaps;
+            echelonizerA.updateWithPriorityWeights(weights, record);
+            if(id == lastA.id) lastA.swaps = std::move(record);
+        }
+        else echelonizerA.updateWithPriorityWeights(weights);
+
+        // R, S and Q are already those of echelonizerA
+        unchanged = J.size() == 0 && cleanA && echelonizerA.unchanged();
+        if(unchanged) return;
+        cleanA = fromA = false;
 
         if(J.size() == 0)
         {
             R = echelonizerA.R();
             S = echelonizerA.S();
             Q = echelonizerA.Q();
+            fromA = true;
             return;
         }
 
@@ -175,13 +257,17 @@ struct EchelonizerExtended::Impl
         auto ibasic = Q.head(nb);
         auto inonbasic = Q.tail(nn);
 
-        // Sort the basic variables in descend order of weights
-        std::sort(Kb.indices().data(), Kb.indices().data() + nb,
-            [&](Index l, Index r) { return weights[ibasic[l]] > weights[ibasic[r]]; });
-
-        // Sort the non-basic variables in descend order of weights
-        std::sort(Kn.indices().data(), Kn.indices().data() + nn,
-            [&](Index l, Index r) { return weights[inonbasic[l]] > weights[inonbasic[r]]; });
+        // Sort the basic and the non-basic variables in descend order of weights (with keepOrder, equal weights keep their order)
+        // With keepOrder, equal weights keep the order of the previous update.
+        if(keepOrder && prevPos.size() != n) { prevPos.resize(n); for(Index k = 0; k < n; ++k) prevPos[k] = k; }
+        auto byWeight = [&](auto& K, auto const& j, Index len) {
+            if(keepOrder)
+                std::stable_sort(K.indices().data(), K.indices().data() + len, [&](Index l, Index r) {
+                    return weights[j[l]] != weights[j[r]] ? weights[j[l]] > weights[j[r]] : prevPos[j[l]] < prevPos[j[r]]; });
+            else std::sort(K.indices().data(), K.indices().data() + len, [&](Index l, Index r) { return weights[j[l]] > weights[j[r]]; });
+        };
+        byWeight(Kb, ibasic, nb);
+        byWeight(Kn, inonbasic, nn);
 
         // Rearrange the rows of S based on the new order of basic variables
         Kb.transpose().applyThisOnTheLeft(S);
@@ -197,11 +283,14 @@ struct EchelonizerExtended::Impl
 
         // Rearrange the permutation matrix Q based on the new order of non-basic variables
         Kn.transpose().applyThisOnTheLeft(inonbasic);
+
+        if(keepOrder) for(Index k = 0; k < n; ++k) prevPos[Q[k]] = k;
     }
 
     /// Update the ordering of the basic and non-basic variables,
     auto updateOrdering(IndicesView Kb, IndicesView Kn) -> void
     {
+        cleanA = fromA = false;
         const auto n  = Q.rows();
         const auto nb = S.rows();
         const auto nn = n - nb;
@@ -235,6 +324,9 @@ struct EchelonizerExtended::Impl
     /// Perform a cleanup procedure to remove residual round-off errors from the canonical form.
     auto cleanResidualRoundoffErrors() -> void
     {
+        if(cleanA) return;
+        cleanA = fromA;
+
         S.array() += sigma;
         S.array() -= sigma;
 
@@ -328,6 +420,18 @@ auto EchelonizerExtended::indicesNonBasicVariables() const -> IndicesView
 auto EchelonizerExtended::updateWithPriorityWeights(MatrixView J, VectorView weights) -> void
 {
     pimpl->updateWithPriorityWeights(J, weights);
+}
+
+auto EchelonizerExtended::setKeepOrder(bool value) -> void
+{
+    pimpl->keepOrder = value;
+    pimpl->echelonizerA.setKeepOrder(value);
+    pimpl->echelonizerJ.setKeepOrder(value);
+}
+
+auto EchelonizerExtended::unchanged() const -> bool
+{
+    return pimpl->unchanged;
 }
 
 auto EchelonizerExtended::updateOrdering(IndicesView Kb, IndicesView Kn) -> void
