@@ -96,6 +96,12 @@ public:
     /// Update the canonical form with given lower matrix block *J* and priority weights for the variables.
     auto updateWithPriorityWeights(MatrixView J, VectorView weights) -> void;
 
+    /// Set whether variables with equal weights keep their order in an update with priority weights.
+    auto setKeepOrder(bool value) -> void;
+
+    /// Return true if the last update with priority weights left the canonical form as it was.
+    auto unchanged() const -> bool;
+
     /// Update the ordering of the basic and non-basic variables.
     auto updateOrdering(IndicesView Kb, IndicesView Kn) -> void;
 

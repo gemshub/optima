@@ -92,11 +92,21 @@ public:
     /// Initialize the residual function once before update computations.
     auto initialize(const MasterProblem& problem) -> void;
 
+    /// Set whether an update at the same *u* as the last update keeps the results that cannot change.
+    /// Use this only if the objective and constraint functions give the same result for the same input.
+    auto setReuseSamePoint(bool value) -> void;
+
+    /// Set whether variables with equal weights keep their order when the basic variables are updated.
+    auto setKeepOrder(bool value) -> void;
+
     /// Update the residual function with given *u = (x, p, y, z)*.
     auto update(MasterVectorView u) -> void;
 
     /// Update the residual function with given *u = (x, p, y, z)* skipping Jacobian evaluations.
     auto updateSkipJacobian(MasterVectorView u) -> void;
+
+    /// Update the residual function without the Hessian of the objective; the constraint Jacobians are evaluated.
+    auto updateSkipObjectiveHessian(MasterVectorView u) -> void;
 
     /// Update only the Jacobian matrices with respect to variables *x*, *p*, and *c*.
     auto updateOnlyJacobian(MasterVectorView u) -> void;
